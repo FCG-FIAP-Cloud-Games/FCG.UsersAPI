@@ -20,10 +20,8 @@ $taskStart.ArgumentList.Add($taskDll)
 $taskStart.Environment['DOTNET_ENVIRONMENT'] = 'Development'
 $taskStart.Environment['ASPNETCORE_ENVIRONMENT'] = 'Development'
 $taskStart.Environment['ASPNETCORE_URLS'] = "http://127.0.0.1:$Porta"
-# Esta demonstração conserva o comportamento E11, mesmo após o publicador E12 existir.
+# A prova E11 conserva o comportamento anterior ao publicador.
 $taskStart.Environment['Outbox__Enabled'] = 'false'
-$taskStart.Environment['RabbitMq__Host'] = '127.0.0.1'
-$taskStart.Environment['RabbitMq__Port'] = '1'
 $taskProcess = [Diagnostics.Process]::new()
 $taskProcess.StartInfo = $taskStart
 $taskStarted = $false
@@ -91,7 +89,6 @@ WHERE o."UserId" = '$($taskUserId.ToString('D'))'::uuid;
         correlationId = $taskCorrelation
         banco = $taskState
         transporteRegistrado = $false
-        rabbitConfigurado = '127.0.0.1:1 (inacessível)'
         observacao = 'Cadastro público via Kestrel e banco local; rollback e demais caminhos estão nos testes de integração.'
     }
     $taskEvidence | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $taskResults 'http-outbox-local.json') -Encoding utf8

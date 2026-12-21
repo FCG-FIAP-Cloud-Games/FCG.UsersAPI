@@ -1,7 +1,6 @@
 using System.Text.Json;
 using FCG.Users.Infrastructure.Data;
 using FCG.Users.Infrastructure.Data.Outbox;
-using MassTransit;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -60,7 +59,6 @@ public sealed class ProcessadorOutbox(UsersDbContext contexto, IPublicadorEvento
                 }
                 catch (OperationCanceledException) when (tokenCancelamento.IsCancellationRequested) { throw; }
                 catch (OperationCanceledException) { codigoFalha = "TEMPO_ESGOTADO"; }
-                catch (MessageReturnedException) { codigoFalha = "SEM_ROTA"; }
                 catch (Exception) { codigoFalha = "FALHA_TRANSPORTE"; }
             }
 

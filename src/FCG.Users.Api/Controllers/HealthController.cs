@@ -20,7 +20,7 @@ public sealed class HealthController : ControllerBase
     [ProducesResponseType<HealthResponse>(StatusCodes.Status503ServiceUnavailable)]
     public async Task<ActionResult<HealthResponse>> VerificarAsync(CancellationToken tokenCancelamento)
     {
-        // /health é liveness. A verificação ready adicionada pelo MassTransit não deve derrubar o processo HTTP.
+        // /health é liveness; indisponibilidade do serviço de filas não deve derrubar o processo HTTP.
         var relatorio = await _healthChecks.CheckHealthAsync(registro => registro.Tags.Contains("live"), tokenCancelamento);
         var statusHttp = relatorio.Status == HealthStatus.Unhealthy
             ? StatusCodes.Status503ServiceUnavailable

@@ -20,9 +20,4 @@ Sem migrations automáticas ou geração silenciosa de RSA. Access anterior cons
 [Guia E11](../../docs/aprendizado/E11-CADASTRO-E-OUTBOX-ATOMICA.md) · [Evidências](../../docs/evidencias/E11/README.md) · [Exemplos HTTP](FCG.Users.Api.http).
 
 
-E12: publicador desabilitado por padrão; broker inacessível não bloqueia abertura do host/cadastro quando as demais configurações são válidas. /health seleciona somente checks live e indica vida do processo, não prontidão do broker. O ramo CLI retorna antes de registrar MassTransit/worker.
-
-[Guia E12](../../docs/aprendizado/E12-PUBLICADOR-OUTBOX-E-RABBITMQ.md) · [Configuração](../../docs/contratos/CONFIGURACAO-PUBLICADOR-E12.md) · [Evidências atuais](../../docs/evidencias/E12/README.md).
-
-
-E13 executou este Program em processos Kestrel separados, com HTTP real e publicador/banco/broker reais. Não acrescentou endpoints/opções de falha. [Guia E13](../../docs/aprendizado/E13-RECUPERACAO-REENTREGA-E-CONCORRENCIA.md) · [Evidências](../../docs/evidencias/E13/README.md).
+Publicador SQS desabilitado por padrão. Com a Outbox habilitada, uma fila inacessível não bloqueia abertura do host ou cadastro; o worker mantém a mensagem pendente e tenta novamente. `/health` indica vida do processo, não prontidão da fila. O SDK AWS usa a cadeia padrão de credenciais e região/URL configuradas. A inicialização CLI retorna antes de registrar o transporte ou o worker.

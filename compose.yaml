@@ -32,23 +32,22 @@ services:
       start_period: 10s
     restart: unless-stopped
 
-  rabbitmq:
-    # Mesmo artefato RabbitMQ 4.3.6 usado nas provas de integração E12–E14.
-    image: rabbitmq@sha256:8dd6e3570ddaa2ef82a6c3a8950e79c1f73893adfbdddbc374fc1f1ac8a0f5dd
-    hostname: rabbitmq
-    # Usuário e permissões são importados de definitions.json no primeiro boot.
+  localstack:
+    image: localstack/localstack:4.0.3
+    environment:
+      SERVICES: sqs
+      AWS_DEFAULT_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: test
+      AWS_SECRET_ACCESS_KEY: test
+      SQS_QUEUES: users-created
     ports:
-      - "127.0.0.1:${FCG_RABBIT_MANAGEMENT_PORT:-15672}:15672"
-    volumes:
-      - rabbitmq-dados:/var/lib/rabbitmq
-      - ./infra/demo/rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
-      - ./infra/demo/definitions.json:/etc/rabbitmq/definitions.json:ro
+      - "127.0.0.1:${FCG_SQS_PORT:-4566}:4566"
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
-      interval: 5s
-      timeout: 5s
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:4566/_localstack/health"]
+      interval: 3s
+      timeout: 3s
       retries: 30
-      start_period: 15s
+      start_period: 10s
     restart: unless-stopped
 
   usersapi:
@@ -61,12 +60,11 @@ services:
       ASPNETCORE_HTTP_PORTS: "8080"
       Swagger__Enabled: "true"
       Outbox__Enabled: "true"
-      RabbitMq__Host: rabbitmq
-      RabbitMq__Port: "5672"
-      RabbitMq__VirtualHost: /
-      RabbitMq__Username: fcg_demo
-      RabbitMq__Password: "Rabbit_Demo_2026!"
-      RabbitMq__UseTls: "false"
+      Messaging__Sqs__QueueUrl: http://localstack:4566/000000000000/users-created
+      AWS__Region: us-east-1
+      AWS__ServiceURL: http://localstack:4566
+      AWS__AccessKey: test
+      AWS__SecretKey: test
     ports:
       - "127.0.0.1:${FCG_USERS_HTTP_PORT:-5088}:8080"
     volumes:
@@ -74,11 +72,10 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-      rabbitmq:
+      localstack:
         condition: service_healthy
     restart: unless-stopped
 
 volumes:
   postgres-dados:
-  rabbitmq-dados:
   jwt-chaves:

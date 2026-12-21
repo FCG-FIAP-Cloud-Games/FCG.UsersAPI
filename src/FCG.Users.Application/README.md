@@ -1,6 +1,6 @@
 # FCG.Users.Application
 
-Casos de uso de usuários/autenticação. Depende somente de Domain; declara interfaces sem ASP.NET Core, EF ou MassTransit. E11 adiciona o contrato de evento de cadastro.
+Casos de uso de usuários/autenticação. Depende somente de Domain; declara interfaces sem ASP.NET Core, EF ou AWS SDK. E11 adiciona o contrato de evento de cadastro.
 
 - Usuarios: cadastro, consulta, atualização, troca de perfil e inativação.
 - Auth: login, refresh e logout.

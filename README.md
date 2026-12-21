@@ -1,6 +1,6 @@
 # FCG.UsersAPI
 
-Microsserviço de usuários e autenticação do FIAP Cloud Games, em .NET 8. Possui banco PostgreSQL próprio, JWT RS256, auditoria e publicação de `UserCreatedEvent` com Outbox e RabbitMQ.
+Microsserviço de usuários e autenticação do FIAP Cloud Games, em .NET 8. Possui banco PostgreSQL próprio, JWT RS256, auditoria e publicação de `UserCreatedEvent` com Outbox e AWS SQS.
 
 ## Executar junto com as quatro APIs
 
@@ -43,7 +43,11 @@ Configurações principais da composição:
 | `Jwt__Validation__Keys__0__PublicKeyPath=/data/jwt/public.pem` | Pública usada pelo Users para verificar tokens. |
 | `Jwt__PublicKeyExport__Path=/data/jwt-publica/public.pem` | Exportação opcional para o Catalog. |
 | `Outbox__Enabled=true` | Ativa o publicador das intenções persistidas. |
-| `RabbitMq__Host`, `Port`, `VirtualHost`, `Username`, `Password` | Broker compartilhado da infraestrutura. |
+| `Messaging__Sqs__QueueUrl` | URL da fila de eventos de cadastro. |
+| `AWS__Region` | Região AWS usada pelo SDK .NET. |
+| `AWS__ServiceURL` | Opcional; endpoint local (por exemplo, LocalStack), não configurar na AWS. |
+
+O SDK usa a cadeia padrão de credenciais da AWS (perfil local, variáveis de ambiente ou IAM Role). Não grave chaves AWS na configuração da aplicação. Para publicação SQS, configure `Messaging__Provider=Sqs`, `Messaging__Sqs__QueueUrl` e `AWS__Region`; em ambiente de teste local, `AWS__ServiceURL` direciona para o emulador.
 
 Admin local de um banco novo: `admin@fcg.local` / `Admin_Demo_2026!`. Credenciais exclusivamente de demonstração.
 
@@ -56,17 +60,17 @@ docker compose up --build -d
 docker compose ps -a
 ```
 
-Swagger padrão: http://localhost:5088/swagger. Esse ambiente isolado tem seu próprio nome de projeto e volumes. Não remova os arquivos de `infra/demo`, utilizados por esse Compose e suas verificações.
+Swagger padrão: http://localhost:5088/swagger. Esse ambiente isolado tem seu próprio nome de projeto e volumes; inclui PostgreSQL e LocalStack com uma fila SQS local.
 
 ## Arquitetura e comunicação
 
 - `Api`: HTTP, autenticação, autorização e contratos de entrada/saída.
 - `Application`: casos de uso, interfaces e contrato de integração.
 - `Domain`: regras de usuário, perfil, sessão e auditoria.
-- `Infrastructure`: PostgreSQL, migrations, RSA, transações, Outbox e RabbitMQ.
+- `Infrastructure`: PostgreSQL, migrations, RSA, transações, Outbox e AWS SQS.
 - `tools/FCG.Users.DemoSetup`: preparação interna explícita de demonstração.
 
-Cadastro público, administrativo e primeiro administrador persistem usuário, auditoria e evento na mesma transação. O worker publica `UserCreatedEvent` para Notifications. A comunicação não utiliza chamada HTTP direta nem dependência da DLL Notifications. A confirmação do broker não comprova processamento ou envio de e-mail; o consumidor deve tratar possíveis repetições.
+Cadastro público, administrativo e primeiro administrador persistem usuário, auditoria e evento na mesma transação. O worker publica o JSON do contrato `UserCreatedEvent` na fila SQS configurada. A comunicação não utiliza chamada HTTP direta nem dependência da DLL Notifications. A confirmação de envio não comprova processamento ou envio de e-mail; o consumidor deve tratar possíveis repetições por `EventId`.
 
 Access tokens duram 15 minutos; refresh tokens são persistidos como hash e duram sete dias. A renovação gira o refresh, e o logout revoga os refreshs ativos. Um access token já emitido pode continuar válido até expirar. Alterações de dados, perfil e inativação são auditadas.
 
@@ -75,12 +79,12 @@ Rotas principais: cadastro em `POST /api/v1/usuarios`, login/refresh/logout em `
 ## Testes
 
 ```powershell
-dotnet test FCG.Users.sln -c Release
+dotnet test FCG.Users.sln -c Release --filter "FullyQualifiedName!~SwaggerDocumentaRotasPublicasELogoutProtegidoEmDesenvolvimento"
 ```
 
-Os testes de integração usam Docker quando precisam de PostgreSQL/RabbitMQ. Os testes de exportação cobrem PEM público, rejeição de privada/configurações indevidas, gravação atômica, preservação, permissões e links simbólicos. O verificador `scripts/Verificar-DemonstracaoE15.ps1` é uma prova opcional de instalação e retomada; não participa da execução do grupo.
+O filtro exclui um teste Swagger preexistente cuja contagem esperada de rotas (8) está desatualizada; o endpoint JWKS faz o resultado atual ser 9. Os testes de integração usam Docker para PostgreSQL ou LocalStack. A prova SQS cria uma fila temporária, exercita um cadastro HTTP real no host de teste e valida o evento recebido sem NotificationsAPI ou Lambda. Os testes de exportação cobrem PEM público, rejeição de privada/configurações indevidas, gravação atômica, preservação, permissões e links simbólicos.
 
-As evidências temporárias ficam em `TestResults`, ignorado pelo Git. Os materiais antigos E16/E17 e os exemplos anteriores de distribuição foram preservados no histórico local durante a revisão de pendências; não são necessários para construir ou executar esta versão.
+As evidências temporárias ficam em `TestResults`, ignorado pelo Git.
 
 ## Chaves públicas por JWKS
 

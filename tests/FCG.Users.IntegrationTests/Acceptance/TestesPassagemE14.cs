@@ -8,6 +8,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Amazon.SQS.Model;
 using FCG.Users.Api.Contracts.Auth;
 using FCG.Users.Api.Contracts.Usuarios;
 using FCG.Users.Domain.Entities;
@@ -38,9 +39,9 @@ public sealed class TestesPassagemE14(ITestOutputHelper saida)
         var pasta = await ArtefatoUsersApiE14.PrepararAsync(Cancelamento);
         await using var banco = new BancoUsersFixture();
         await banco.InitializeAsync();
-        await using var rabbit = new RabbitMqFixture();
-        await rabbit.InitializeAsync();
-        await using var cenario = await rabbit.NovoCenarioAsync();
+        await using var sqs = new SqsFixture();
+        await sqs.InitializeAsync();
+        await using var cenario = await sqs.NovaFilaAsync();
         using var chaves = new ChavesJwtTeste(keyId: "passagem-e14");
         var emailAdmin = $"admin-e14-{Guid.NewGuid():N}@exemplo.test";
         var cpfAdmin = DadosPersistencia.ProximoCpf();
@@ -112,16 +113,16 @@ public sealed class TestesPassagemE14(ITestOutputHelper saida)
         var eventoPessoa = Assert.Single(eventos, item => item.UserId == pessoa.Id);
         Assert.Equal(correlacao, eventoPessoa.CorrelationId);
         Assert.Equal(email, eventoPessoa.LerEvento().Email); // Snapshot do cadastro, mesmo após editar/inativar.
-        var mensagens = await cenario.MensagensAsync();
-        Assert.Equal(3, mensagens.GetArrayLength());
-        foreach (var mensagem in mensagens.EnumerateArray())
+        var mensagens = await AguardarMensagensAsync(cenario);
+        Assert.Equal(3, mensagens.Length);
+        foreach (var mensagem in mensagens)
         {
-            using var envelope = JsonDocument.Parse(Convert.FromBase64String(mensagem.GetProperty("payload").GetString()!));
-            var corpo = envelope.RootElement.GetProperty("message");
-            var evento = Assert.Single(eventos, item => item.EventId == corpo.GetProperty("eventId").GetGuid());
-            Assert.Equal(evento.EventId, Guid.Parse(envelope.RootElement.GetProperty("messageId").GetString()!, CultureInfo.InvariantCulture));
-            Assert.Equal(evento.CorrelationId, corpo.GetProperty("correlationId").GetGuid());
-            Assert.Equal(evento.LerEvento(), JsonSerializer.Deserialize<UserCreatedEvent>(corpo.GetRawText(), JsonOptions));
+            var eventoWire = JsonSerializer.Deserialize<UserCreatedEvent>(mensagem.Body, JsonOptions)!;
+            var evento = Assert.Single(eventos, item => item.EventId == eventoWire.EventId);
+            Assert.Equal(evento.EventId, eventoWire.EventId);
+            Assert.Equal(evento.CorrelationId, eventoWire.CorrelationId);
+            Assert.Equal(evento.LerEvento(), eventoWire);
+            Assert.Equal(evento.EventId.ToString("D"), mensagem.MessageAttributes["eventId"].StringValue);
         }
         var tokens = await contexto.Tokens.AsNoTracking().Where(item => item.UsuarioId == pessoa.Id).ToListAsync(Cancelamento);
         Assert.Equal(2, tokens.Count);
@@ -132,7 +133,7 @@ public sealed class TestesPassagemE14(ITestOutputHelper saida)
             cenario = "passagem-artefato-publicado", http = "Kestrel e DLL publicada com dependências próprias",
             apiSha256 = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(Path.Combine(pasta, "FCG.Users.Api.dll"), Cancelamento))),
             migrations = (await contexto.Database.GetAppliedMigrationsAsync(Cancelamento)).ToArray(),
-            usuarios = 3, auditorias = 6, eventos = 3, mensagensNaFila = 3, rabbitMqVersao = rabbit.Versao,
+            usuarios = 3, auditorias = 6, eventos = 3, mensagensNaFila = 3, filaSqs = cenario.QueueName,
             jwt = new { algoritmo = "RS256", validadoSomenteComChavePublica = true, perfilAnteriorPreservado = true, perfilNovoNaRenovacao = true },
             sessao = new { reusoRefresh = 401, refreshAposLogout = 401, accessAposLogout = 200, loginInativo = 401 },
             permissoes = new { semBearer = 401, titular = 200, usuarioTrocaPerfil = 403, administradorTrocaPerfil = 200 },
@@ -178,5 +179,18 @@ public sealed class TestesPassagemE14(ITestOutputHelper saida)
             await Task.Delay(50, Cancelamento);
         }
         Assert.Fail("O artefato publicado não concluiu os três eventos no prazo da prova.");
+    }
+
+    private static async Task<Message[]> AguardarMensagensAsync(SqsFixture.CenarioSqs cenario)
+    {
+        var limite = Stopwatch.StartNew();
+        while (limite.Elapsed < TimeSpan.FromSeconds(20))
+        {
+            var resposta = await cenario.MensagensAsync(Cancelamento, 10);
+            if (resposta.Messages.Count >= 3) return resposta.Messages.ToArray();
+            await Task.Delay(50, Cancelamento);
+        }
+        Assert.Fail("A fila SQS não recebeu os três eventos esperados.");
+        return [];
     }
 }

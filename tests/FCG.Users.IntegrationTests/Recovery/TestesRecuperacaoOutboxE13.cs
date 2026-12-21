@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Amazon.SQS.Model;
 using FCG.Users.Infrastructure.Data.Outbox;
 using FCG.Users.IntegrationTests.Support;
 using Microsoft.EntityFrameworkCore;
@@ -11,90 +12,77 @@ using Microsoft.EntityFrameworkCore;
 namespace FCG.Users.IntegrationTests.Recovery;
 
 [CollectionDefinition(Nome, DisableParallelization = true)]
-public sealed class ColecaoRecuperacaoE13 : ICollectionFixture<RabbitMqRecuperacaoFixture>
+public sealed class ColecaoRecuperacaoE13 : ICollectionFixture<SqsFixture>
 {
-    public const string Nome = "E13 processos Kestrel e recuperacao real";
+    public const string Nome = "Recuperacao Outbox e SQS";
 }
 
 [Collection(ColecaoRecuperacaoE13.Nome)]
-public sealed class TestesRecuperacaoOutboxE13(RabbitMqRecuperacaoFixture rabbit, ITestOutputHelper saida)
+public sealed class TestesRecuperacaoOutboxE13(SqsFixture sqs, ITestOutputHelper saida)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static CancellationToken Cancelamento => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task BrokerParadoAceitaCadastroERetomaSemReiniciarApiPreservandoFilaDuravel()
+    public async Task FilaIndisponivelAceitaCadastroERetomaSemReiniciarApi()
     {
         await using var banco = new BancoUsersFixture();
         await banco.InitializeAsync();
-        await using var cenario = await rabbit.NovoCenarioAsync();
+        await using var cenario = await sqs.NovaFilaAsync();
         using var chaves = new ChavesJwtTeste();
         await using var api = await IniciarAsync(banco, chaves, cenario);
-        var aquecimento = await CadastrarAsync(api);
-        var anterior = await EsperarPublicacaoAsync(banco, aquecimento);
-        var idContainer = rabbit.IdContainer;
-        var porta = rabbit.Porta;
-        await rabbit.PararAsync(Cancelamento);
-        MensagemOutbox pendente;
-        Guid usuario;
-        try
-        {
-            using var saude = await api.Cliente.GetAsync("/health", Cancelamento);
-            Assert.Equal(HttpStatusCode.OK, saude.StatusCode);
-            usuario = await CadastrarAsync(api);
-            await EsperarAsync(async () => (await LerAsync(banco, usuario)).Attempts > 0);
-            pendente = await LerAsync(banco, usuario);
-            Assert.Null(pendente.PublishedAt);
-            await ExigirCadastroAtomicoAsync(banco, usuario);
-        }
-        finally { await rabbit.RetomarAsync(CancellationToken.None); }
-        Assert.Equal(idContainer, rabbit.IdContainer);
-        Assert.Equal(porta, rabbit.Porta);
-        var publicado = await EsperarPublicacaoAsync(banco, usuario);
+        var primeiroUsuario = await CadastrarAsync(api);
+        var primeiroEvento = await EsperarPublicacaoAsync(banco, primeiroUsuario);
+        var primeiraMensagem = Assert.Single(await LerMensagensAsync(cenario, 1));
+        ExigirEnvelope(primeiraMensagem, primeiroEvento);
+
+        await cenario.ExcluirFilaAsync(Cancelamento);
+        var usuarioPendente = await CadastrarAsync(api);
+        await EsperarAsync(async () => (await LerAsync(banco, usuarioPendente)).Attempts > 0);
+        var pendente = await LerAsync(banco, usuarioPendente);
+        Assert.Null(pendente.PublishedAt);
+        await ExigirCadastroAtomicoAsync(banco, usuarioPendente);
+
+        await cenario.RecriarFilaAsync(Cancelamento);
+        var publicado = await EsperarPublicacaoAsync(banco, usuarioPendente);
         Preservado(pendente, publicado);
         Assert.True(publicado.Attempts > pendente.Attempts);
         Assert.False(api.Encerrado);
-        var mensagens = (await cenario.MensagensAsync()).EnumerateArray().ToArray();
-        Assert.Equal(2, mensagens.Length);
-        ExigirMensagemUnica(mensagens, anterior);
-        ExigirMensagemUnica(mensagens, publicado);
-        Evidencia("broker-retorna", new
+        var mensagens = await LerMensagensAsync(cenario, 1);
+        ExigirEnvelope(Assert.Single(mensagens), publicado);
+        Evidencia("fila-recuperada", new
         {
-            processoApi = api.Id, mesmoProcessoApi = true, mesmoContainerBroker = true,
-            eventosNaFila = mensagens.Length, pendente = Estado(pendente), publicado = Estado(publicado),
-            eventoAnteriorAoRestartPreservado = anterior.EventId
+            processoApi = api.Id, mesmoProcessoApi = true, mensagensLidasAposRecriacao = mensagens.Length,
+            pendente = Estado(pendente), publicado = Estado(publicado)
         });
     }
 
     [Fact]
-    public async Task ReinicioEntregaPendenciaENovoReinicioNaoReenviaEventoJaConcluido()
+    public async Task ReinicioEntregaPendenciaEEventoConcluidoNaoEReenviado()
     {
         await using var banco = new BancoUsersFixture();
         await banco.InitializeAsync();
-        await using var cenario = await rabbit.NovoCenarioAsync();
-        await cenario.DesvincularAsync();
+        await using var cenario = await sqs.NovaFilaAsync();
         using var chaves = new ChavesJwtTeste();
+        await cenario.ExcluirFilaAsync(Cancelamento);
         await using var primeiro = await IniciarAsync(banco, chaves, cenario);
         var usuario = await CadastrarAsync(primeiro);
         await EsperarAsync(async () => (await LerAsync(banco, usuario)).Attempts > 0);
         var pendente = await LerAsync(banco, usuario);
         Assert.Null(pendente.PublishedAt);
-        Assert.Empty((await cenario.MensagensAsync()).EnumerateArray());
         await primeiro.DerrubarAsync();
         var depoisDaQueda = await LerAsync(banco, usuario);
         Preservado(pendente, depoisDaQueda);
-        Assert.Null(depoisDaQueda.PublishedAt);
-        await cenario.VincularAsync();
+        await cenario.RecriarFilaAsync(Cancelamento);
         await using var segundo = await IniciarAsync(banco, chaves, cenario);
         var publicado = await EsperarPublicacaoAsync(banco, usuario);
         Preservado(pendente, publicado);
         Assert.NotEqual(primeiro.Id, segundo.Id);
         await segundo.DerrubarAsync();
         await using var terceiro = await IniciarAsync(banco, chaves, cenario);
-        // Um novo evento publicado demonstra um ciclo produtivo após o segundo reinício.
         var sonda = await CadastrarAsync(terceiro);
         var sondaPublicada = await EsperarPublicacaoAsync(banco, sonda);
-        var mensagens = (await cenario.MensagensAsync()).EnumerateArray().ToArray();
+        var mensagens = await LerMensagensAsync(cenario, 2);
         Assert.Equal(2, mensagens.Length);
         ExigirMensagemUnica(mensagens, publicado);
         ExigirMensagemUnica(mensagens, sondaPublicada);
@@ -104,16 +92,16 @@ public sealed class TestesRecuperacaoOutboxE13(RabbitMqRecuperacaoFixture rabbit
         Evidencia("reinicio-com-pendencia", new
         {
             processos = new[] { primeiro.Id, segundo.Id, terceiro.Id }, pendente = Estado(pendente),
-            publicado = Estado(publicado), eventoConcluidoReenviado = false, eventosNaFila = mensagens.Length
+            publicado = Estado(publicado), eventoConcluidoReenviado = false, mensagensNaFila = mensagens.Length
         });
     }
 
     [Fact]
-    public async Task CrashDepoisDoEnvioAntesDaBaixaRepublicaMesmoEventoComBrokerReal()
+    public async Task CrashDepoisDoEnvioAntesDaBaixaRepublicaMesmoEventoNoSqs()
     {
         await using var banco = new BancoUsersFixture();
         await banco.InitializeAsync();
-        await using var cenario = await rabbit.NovoCenarioAsync();
+        await using var cenario = await sqs.NovaFilaAsync();
         using var chaves = new ChavesJwtTeste();
         await using var preparacao = await IniciarAsync(banco, chaves, cenario, habilitado: false);
         var usuario = await CadastrarAsync(preparacao);
@@ -125,8 +113,7 @@ public sealed class TestesRecuperacaoOutboxE13(RabbitMqRecuperacaoFixture rabbit
         var emVoo = await LerAsync(banco, usuario);
         Assert.Null(emVoo.PublishedAt);
         Assert.Equal(0, emVoo.Attempts);
-        ExigirMensagemUnica((await cenario.MensagensAsync()).EnumerateArray().ToArray(), original);
-        // A publicação real terminou: o UPDATE de PublishedAt está esperando dentro do trigger.
+        ExigirMensagemUnica(await LerMensagensAsync(cenario, 1), original);
         await primeiro.DerrubarAsync();
         await barreira.LiberarAsync(Cancelamento);
         await EsperarAsync(() => barreira.HostDesconectadoAsync(primeiro.NomeAplicacaoBanco, Cancelamento));
@@ -138,14 +125,14 @@ public sealed class TestesRecuperacaoOutboxE13(RabbitMqRecuperacaoFixture rabbit
         await using var segundo = await IniciarAsync(banco, chaves, cenario);
         var publicado = await EsperarPublicacaoAsync(banco, usuario);
         Preservado(original, publicado);
-        var mensagens = (await cenario.MensagensAsync()).EnumerateArray().ToArray();
+        var mensagens = await LerMensagensAsync(cenario, 2);
         Assert.Equal(2, mensagens.Length);
         foreach (var mensagem in mensagens) ExigirEnvelope(mensagem, original);
-        Assert.Equal(1, publicado.Attempts); // A tentativa anterior não confirmou seu contador.
+        Assert.Equal(1, publicado.Attempts);
         Evidencia("crash-apos-envio", new
         {
             processosPublicadores = new[] { primeiro.Id, segundo.Id }, bancoAntesDaQueda = Estado(emVoo),
-            bancoAposQueda = Estado(aposCrash), publicado = Estado(publicado), copiasMesmoEventoNaFila = 2,
+            bancoAposQueda = Estado(aposCrash), publicado = Estado(publicado), copiasMesmoEventoNaFila = mensagens.Length,
             idsEConteudoPreservados = true, barreiraDeBancoObservada = true
         });
     }
@@ -155,7 +142,7 @@ public sealed class TestesRecuperacaoOutboxE13(RabbitMqRecuperacaoFixture rabbit
     {
         await using var banco = new BancoUsersFixture();
         await banco.InitializeAsync();
-        await using var cenario = await rabbit.NovoCenarioAsync();
+        await using var cenario = await sqs.NovaFilaAsync();
         using var chaves = new ChavesJwtTeste();
         await using var preparacao = await IniciarAsync(banco, chaves, cenario, habilitado: false);
         var usuarioA = await CadastrarAsync(preparacao);
@@ -174,7 +161,7 @@ public sealed class TestesRecuperacaoOutboxE13(RabbitMqRecuperacaoFixture rabbit
         var reservadoA = await LerAsync(banco, usuarioA);
         Assert.Null(reservadoA.PublishedAt);
         Assert.Equal(0, reservadoA.Attempts);
-        var durante = (await cenario.MensagensAsync()).EnumerateArray().ToArray();
+        var durante = await LerMensagensAsync(cenario, 2);
         Assert.Equal(2, durante.Length);
         ExigirMensagemUnica(durante, originalA);
         ExigirMensagemUnica(durante, originalB);
@@ -183,10 +170,9 @@ public sealed class TestesRecuperacaoOutboxE13(RabbitMqRecuperacaoFixture rabbit
         var publicadoA = await EsperarPublicacaoAsync(banco, usuarioA);
         await barreira.RemoverAsync(Cancelamento);
         Assert.Equal(1, publicadoA.Attempts);
-        // Nova mensagem prova que os hosts seguem capazes de avançar após a liberação.
         var usuarioC = await CadastrarAsync(apiB);
         var publicadoC = await EsperarPublicacaoAsync(banco, usuarioC);
-        var mensagens = (await cenario.MensagensAsync()).EnumerateArray().ToArray();
+        var mensagens = await LerMensagensAsync(cenario, 3);
         Assert.Equal(3, mensagens.Length);
         ExigirMensagemUnica(mensagens, originalA);
         ExigirMensagemUnica(mensagens, originalB);
@@ -195,16 +181,16 @@ public sealed class TestesRecuperacaoOutboxE13(RabbitMqRecuperacaoFixture rabbit
         {
             processosSimultaneos = new[] { apiA.Id, apiB.Id }, reservado = Estado(reservadoA),
             entreguePelaOutraInstancia = Estado(publicadoB), reservadoConcluido = Estado(publicadoA),
-            eventosNaFila = mensagens.Length, umaCopiaPorEventoNesteCenario = true
+            mensagensNaFila = mensagens.Length, umaCopiaPorEventoNesteCenario = true
         });
     }
 
     [Fact]
-    public async Task CadastroRevertidoNaoGeraMensagemMesmoComWorkerEBrokerAtivos()
+    public async Task CadastroRevertidoNaoGeraMensagemMesmoComWorkerESqsAtivos()
     {
         await using var banco = new BancoUsersFixture();
         await banco.InitializeAsync();
-        await using var cenario = await rabbit.NovoCenarioAsync();
+        await using var cenario = await sqs.NovaFilaAsync();
         using var chaves = new ChavesJwtTeste();
         await using var api = await IniciarAsync(banco, chaves, cenario);
         await using var contexto = banco.CriarContexto();
@@ -216,7 +202,7 @@ public sealed class TestesRecuperacaoOutboxE13(RabbitMqRecuperacaoFixture rabbit
             Assert.False(await contexto.Usuarios.AnyAsync(Cancelamento));
             Assert.False(await contexto.LogsUsuarios.AnyAsync(Cancelamento));
             Assert.False(await contexto.MensagensOutbox.AnyAsync(Cancelamento));
-            Assert.Empty((await cenario.MensagensAsync()).EnumerateArray());
+            Assert.Empty(await LerMensagensAsync(cenario, 0));
         }
         finally
         {
@@ -224,18 +210,18 @@ public sealed class TestesRecuperacaoOutboxE13(RabbitMqRecuperacaoFixture rabbit
         }
         var valido = await CadastrarAsync(api);
         var publicado = await EsperarPublicacaoAsync(banco, valido);
-        var mensagens = (await cenario.MensagensAsync()).EnumerateArray().ToArray();
+        var mensagens = await LerMensagensAsync(cenario, 1);
         Assert.Single(mensagens);
         ExigirMensagemUnica(mensagens, publicado);
         Evidencia("cadastro-revertido", new
         {
             statusCadastroRevertido = 500, registrosDoCadastroRevertido = 0, mensagensDoCadastroRevertido = 0,
-            recuperacaoDoFluxo = Estado(publicado), eventosNaFila = mensagens.Length
+            recuperacaoDoFluxo = Estado(publicado), mensagensNaFila = mensagens.Length
         });
     }
 
     private static Task<ProcessoUsersApiE13> IniciarAsync(BancoUsersFixture banco, ChavesJwtTeste chaves,
-        RabbitMqFixture.CenarioRabbit cenario, bool habilitado = true)
+        SqsFixture.CenarioSqs cenario, bool habilitado = true)
     {
         var configuracao = cenario.Configuracao;
         configuracao["Outbox:Enabled"] = habilitado ? "true" : "false";
@@ -293,28 +279,39 @@ public sealed class TestesRecuperacaoOutboxE13(RabbitMqRecuperacaoFixture rabbit
         Assert.Equal(original.Payload, atual.Payload);
     }
 
-    private static void ExigirMensagemUnica(JsonElement[] mensagens, MensagemOutbox evento)
+    private static async Task<Message[]> LerMensagensAsync(SqsFixture.CenarioSqs cenario, int minimo)
+    {
+        using var prazo = CancellationTokenSource.CreateLinkedTokenSource(Cancelamento);
+        prazo.CancelAfter(TimeSpan.FromSeconds(15));
+        while (true)
+        {
+            var resposta = await cenario.MensagensAsync(prazo.Token, 10);
+            var mensagens = resposta.Messages?.ToArray() ?? [];
+            if (mensagens.Length >= minimo)
+                return mensagens;
+        }
+    }
+
+    private static void ExigirMensagemUnica(Message[] mensagens, MensagemOutbox evento)
     {
         var correspondentes = mensagens.Where(mensagem => EventId(mensagem) == evento.EventId).ToArray();
         ExigirEnvelope(Assert.Single(correspondentes), evento);
     }
 
-    private static Guid EventId(JsonElement mensagem)
+    private static Guid EventId(Message mensagem)
     {
-        using var envelope = Envelope(mensagem);
-        return envelope.RootElement.GetProperty("messageId").GetGuid();
+        using var payload = JsonDocument.Parse(mensagem.Body);
+        return payload.RootElement.GetProperty("eventId").GetGuid();
     }
 
-    private static JsonDocument Envelope(JsonElement mensagem) =>
-        JsonDocument.Parse(Convert.FromBase64String(mensagem.GetProperty("payload").GetString()!));
-
-    private static void ExigirEnvelope(JsonElement mensagem, MensagemOutbox evento)
+    private static void ExigirEnvelope(Message mensagem, MensagemOutbox evento)
     {
-        using var envelope = Envelope(mensagem);
-        Assert.Equal(evento.EventId, envelope.RootElement.GetProperty("messageId").GetGuid());
-        Assert.Equal(evento.CorrelationId, envelope.RootElement.GetProperty("correlationId").GetGuid());
-        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(evento.Payload), JsonNode.Parse(envelope.RootElement.GetProperty("message").GetRawText())));
-        Assert.Equal(2, mensagem.GetProperty("properties").GetProperty("delivery_mode").GetInt32());
+        using var payload = JsonDocument.Parse(mensagem.Body);
+        Assert.Equal(evento.EventId, payload.RootElement.GetProperty("eventId").GetGuid());
+        Assert.Equal(evento.CorrelationId, payload.RootElement.GetProperty("correlationId").GetGuid());
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse(evento.Payload), JsonNode.Parse(payload.RootElement.GetRawText())));
+        Assert.Equal(evento.EventId.ToString("D"), mensagem.MessageAttributes["eventId"].StringValue);
+        Assert.Equal(evento.CorrelationId.ToString("D"), mensagem.MessageAttributes["correlationId"].StringValue);
     }
 
     private static object Estado(MensagemOutbox evento) => new
@@ -324,5 +321,5 @@ public sealed class TestesRecuperacaoOutboxE13(RabbitMqRecuperacaoFixture rabbit
     };
 
     private void Evidencia(string cenario, object dados) =>
-        saida.WriteLine("E13-EVIDENCIA:" + JsonSerializer.Serialize(new { cenario, rabbitMqVersao = rabbit.Versao, dados }, JsonOptions));
+        saida.WriteLine("E13-EVIDENCIA:" + JsonSerializer.Serialize(new { cenario, transporte = "LocalStack SQS", dados }, JsonOptions));
 }
