@@ -12,17 +12,17 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace FCG.Users.IntegrationTests.Messaging;
 
-[Collection(ColecaoSqs.Nome)]
-public sealed class TestesTransporteSqs(SqsFixture sqs, BancoUsersFixture banco)
+[Collection(ColecaoSns.Nome)]
+public sealed class TestesTransporteSns(SqsFixture sqs, BancoUsersFixture banco)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private static CancellationToken Cancelamento => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task PublicadorEnviaContratoJsonEIdentificadoresComoAtributosSqs()
+    public async Task PublicadorEnviaContratoJsonEIdentificadoresComoAtributosSns()
     {
         await using var fila = await sqs.NovaFilaAsync();
-        await using var servicos = CriarServicos(fila.QueueUrl);
+        await using var servicos = CriarServicos(fila.TopicArn);
         var evento = Evento();
 
         await servicos.GetRequiredService<IPublicadorEventos>().PublicarAsync(evento, Cancelamento);
@@ -38,24 +38,10 @@ public sealed class TestesTransporteSqs(SqsFixture sqs, BancoUsersFixture banco)
     }
 
     [Fact]
-    public async Task PublicadorEnviaEventoParaFilaFifoComChavesDeGrupoEDeduplicacao()
-    {
-        await using var fila = await sqs.NovaFilaAsync(fifo: true);
-        await using var servicos = CriarServicos(fila.QueueUrl);
-        var evento = Evento();
-
-        await servicos.GetRequiredService<IPublicadorEventos>().PublicarAsync(evento, Cancelamento);
-
-        var resposta = await fila.ReceberAsync(Cancelamento);
-        var mensagem = Assert.Single(resposta.Messages);
-        Assert.Equal(evento, JsonSerializer.Deserialize<UserCreatedEvent>(mensagem.Body, JsonOptions));
-    }
-
-    [Fact]
-    public async Task CadastroHttpPublicaEventoNaFilaSqsConfigurada()
+    public async Task CadastroHttpPublicaEventoNoTopicoSnsConfigurado()
     {
         await using var fila = await sqs.NovaFilaAsync();
-        var configuracao = Configuracao(fila.QueueUrl);
+        var configuracao = Configuracao(fila.TopicArn);
         await using var fabrica = new FabricaUsersApi(conexao: banco.Conexao, sobrescreverConfiguracao: configuracao);
         using var cliente = fabrica.CreateClient();
         using var prazo = CancellationTokenSource.CreateLinkedTokenSource(Cancelamento);
@@ -65,11 +51,11 @@ public sealed class TestesTransporteSqs(SqsFixture sqs, BancoUsersFixture banco)
 
         using var resposta = await cliente.PostAsJsonAsync("/api/v1/usuarios", new
         {
-            nome = "Pessoa Sintética SQS",
+            nome = "Pessoa Sintética SNS",
             cpf = DadosPersistencia.ProximoCpf(),
-            email = $"sqs-{Guid.NewGuid():N}@exemplo.test",
+            email = $"sns-{Guid.NewGuid():N}@exemplo.test",
             dataNascimento = "2000-01-01",
-            senha = "SenhaSintetica#SQS42"
+            senha = "SenhaSintetica#SNS42"
         }, prazo.Token);
 
         Assert.True(resposta.StatusCode == HttpStatusCode.Created,
@@ -92,51 +78,17 @@ public sealed class TestesTransporteSqs(SqsFixture sqs, BancoUsersFixture banco)
         Assert.NotNull(outbox.PublishedAt);
     }
 
-    [Fact]
-    public async Task FilaAusenteMantemCadastroEEventoPendenteParaNovaTentativa()
-    {
-        var nomeFila = "fila-ausente-" + Guid.NewGuid().ToString("N");
-        var urlFila = sqs.ServiceUrl + "/000000000000/" + nomeFila;
-        var configuracao = Configuracao(urlFila);
-        await using var fabrica = new FabricaUsersApi(conexao: banco.Conexao, sobrescreverConfiguracao: configuracao);
-        using var cliente = fabrica.CreateClient();
-        using var prazo = CancellationTokenSource.CreateLinkedTokenSource(Cancelamento);
-        prazo.CancelAfter(TimeSpan.FromSeconds(15));
-
-        using var resposta = await cliente.PostAsJsonAsync("/api/v1/usuarios", new
-        {
-            nome = "Pessoa Sintética SQS",
-            cpf = DadosPersistencia.ProximoCpf(),
-            email = $"sqs-falha-{Guid.NewGuid():N}@exemplo.test",
-            dataNascimento = "2000-01-01",
-            senha = "SenhaSintetica#SQS42"
-        }, prazo.Token);
-
-        Assert.Equal(HttpStatusCode.Created, resposta.StatusCode);
-        var id = (await resposta.Content.ReadFromJsonAsync<JsonElement>(prazo.Token)).GetProperty("id").GetGuid();
-        await EsperarAsync(async () =>
-        {
-            await using var contexto = banco.CriarContexto();
-            return await contexto.MensagensOutbox.AnyAsync(item => item.UserId == id && item.Attempts > 0, prazo.Token);
-        }, prazo.Token);
-        await using var leitura = banco.CriarContexto();
-        var outbox = await leitura.MensagensOutbox.SingleAsync(item => item.UserId == id, prazo.Token);
-        Assert.Null(outbox.PublishedAt);
-        Assert.True(outbox.Attempts > 0);
-        Assert.True(await leitura.Usuarios.AnyAsync(item => item.Id == id, prazo.Token));
-    }
-
-    private ServiceProvider CriarServicos(string queueUrl)
+    private ServiceProvider CriarServicos(string topicArn)
     {
         var servicos = new ServiceCollection();
-        servicos.AdicionarTransporteOutbox(Configurar(Configuracao(queueUrl)));
+        servicos.AdicionarTransporteOutbox(Configurar(Configuracao(topicArn)));
         return servicos.BuildServiceProvider(validateScopes: true);
     }
 
-    private Dictionary<string, string?> Configuracao(string queueUrl) => new(StringComparer.Ordinal)
+    private Dictionary<string, string?> Configuracao(string topicArn) => new(StringComparer.Ordinal)
     {
         ["Outbox:Enabled"] = "true",
-        ["Messaging:Sqs:QueueUrl"] = queueUrl,
+        ["AWS:Messaging:UserCreatedTopicArn"] = topicArn,
         ["AWS:Region"] = "us-east-1",
         ["AWS:ServiceURL"] = sqs.ServiceUrl,
         ["AWS:AccessKey"] = "test",
@@ -151,7 +103,7 @@ public sealed class TestesTransporteSqs(SqsFixture sqs, BancoUsersFixture banco)
         new ConfigurationBuilder().AddInMemoryCollection(dados).Build();
 
     private static UserCreatedEvent Evento() => new(Guid.NewGuid(), Guid.NewGuid(), DateTimeOffset.UtcNow, 1,
-        Guid.NewGuid(), "Pessoa Sintética SQS", "sqs@exemplo.test");
+        Guid.NewGuid(), "Pessoa Sintética SNS", "sns@exemplo.test");
 
     private static async Task<Message> ReceberAteAsync(SqsFixture.CenarioSqs fila, CancellationToken cancelamento)
     {

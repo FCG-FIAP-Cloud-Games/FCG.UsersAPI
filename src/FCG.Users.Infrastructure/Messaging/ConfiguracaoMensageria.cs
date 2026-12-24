@@ -1,7 +1,7 @@
 using FCG.Users.Application.Messaging;
 using Amazon.Extensions.NETCore.Setup;
 using Amazon.Runtime;
-using Amazon.SQS;
+using Amazon.SimpleNotificationService;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -25,13 +25,13 @@ public static class ConfiguracaoMensageria
         servicos.AddSingleton(outbox);
         if (!outbox.Habilitado) return servicos;
 
-        AdicionarTransporteSqs(servicos, configuracao);
+        AdicionarTransporteSns(servicos, configuracao);
         return servicos;
     }
 
-    private static void AdicionarTransporteSqs(IServiceCollection servicos, IConfiguration configuracao)
+    private static void AdicionarTransporteSns(IServiceCollection servicos, IConfiguration configuracao)
     {
-        var sqs = ConfiguracaoSqs.Criar(configuracao);
+        var sns = ConfiguracaoSns.Criar(configuracao);
         var aws = configuracao.GetAWSOptions();
         var accessKey = configuracao["AWS:AccessKey"];
         var secretKey = configuracao["AWS:SecretKey"];
@@ -40,9 +40,9 @@ public static class ConfiguracaoMensageria
         if (!string.IsNullOrWhiteSpace(accessKey))
             aws.Credentials = new BasicAWSCredentials(accessKey, secretKey);
 
-        servicos.AddSingleton(sqs);
+        servicos.AddSingleton(sns);
         servicos.AddDefaultAWSOptions(aws);
-        servicos.AddAWSService<IAmazonSQS>();
-        servicos.AddSingleton<IPublicadorEventos, PublicadorSqs>();
+        servicos.AddAWSService<IAmazonSimpleNotificationService>();
+        servicos.AddSingleton<IPublicadorEventos, PublicadorSns>();
     }
 }

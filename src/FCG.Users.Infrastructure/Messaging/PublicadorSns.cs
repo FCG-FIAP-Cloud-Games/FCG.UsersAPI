@@ -1,22 +1,22 @@
 using System.Text.Json;
-using Amazon.SQS;
-using Amazon.SQS.Model;
+using Amazon.SimpleNotificationService;
+using Amazon.SimpleNotificationService.Model;
 using FCG.Notifications.Application.Messaging.Contracts;
 using FCG.Users.Application.Messaging;
 
 namespace FCG.Users.Infrastructure.Messaging;
 
-public sealed class PublicadorSqs(IAmazonSQS sqs, ConfiguracaoSqs configuracao) : IPublicadorEventos
+public sealed class PublicadorSns(IAmazonSimpleNotificationService sns, ConfiguracaoSns configuracao) : IPublicadorEventos
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     public async Task PublicarAsync(UserCreatedEvent evento, CancellationToken tokenCancelamento = default)
     {
         ArgumentNullException.ThrowIfNull(evento);
-        var requisicao = new SendMessageRequest
+        var requisicao = new PublishRequest
         {
-            QueueUrl = configuracao.QueueUrl,
-            MessageBody = JsonSerializer.Serialize(evento, JsonOptions),
+            TopicArn = configuracao.TopicArn,
+            Message = JsonSerializer.Serialize(evento, JsonOptions),
             MessageAttributes = new Dictionary<string, MessageAttributeValue>
             {
                 ["eventType"] = Atributo(DefinicaoUserCreatedEvent.Tipo),
@@ -25,13 +25,8 @@ public sealed class PublicadorSqs(IAmazonSQS sqs, ConfiguracaoSqs configuracao) 
                 ["correlationId"] = Atributo(evento.CorrelationId.ToString("D"))
             }
         };
-        if (configuracao.IsFifo)
-        {
-            requisicao.MessageGroupId = evento.UserId.ToString("N");
-            requisicao.MessageDeduplicationId = evento.EventId.ToString("N");
-        }
 
-        await sqs.SendMessageAsync(requisicao, tokenCancelamento);
+        await sns.PublishAsync(requisicao, tokenCancelamento);
     }
 
     private static MessageAttributeValue Atributo(string valor) =>

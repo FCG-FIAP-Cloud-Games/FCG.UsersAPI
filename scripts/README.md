@@ -1,6 +1,6 @@
 # Roteiros locais
 
-Execute os scripts na raiz do UsersAPI. Para executar a aplicação isoladamente com PostgreSQL e SQS local, siga o [README principal](../README.md) e use `docker compose up --build -d`. Os testes de integração usam LocalStack descartável e não precisam de uma conta AWS.
+Execute os scripts na raiz do UsersAPI. Para executar a aplicação isoladamente com PostgreSQL e SNS local, siga o [README principal](../README.md) e use `docker compose up --build -d`. Os testes de integração usam LocalStack descartável e não precisam de uma conta AWS.
 
 | Roteiro | Ação |
 |---|---|
@@ -10,15 +10,15 @@ Execute os scripts na raiz do UsersAPI. Para executar a aplicação isoladamente
 | [Aplicar-MigrationOutboxLocal.ps1](Aplicar-MigrationOutboxLocal.ps1) | Configura o banco local, restaura EF e aplica as migrations atuais em Release. |
 | [Verificar-OutboxLocal.ps1](Verificar-OutboxLocal.ps1) | Inicia Kestrel oculto com publicação desabilitada, cria conta sintética, consulta usuário/auditoria/Outbox e encerra o processo iniciado. |
 
-## Validar o transporte SQS
+## Validar o transporte SNS
 
 Com Docker disponível, execute:
 
 ```powershell
-dotnet test tests/FCG.Users.IntegrationTests -c Release --filter "FullyQualifiedName~TestesConfiguracaoSqs|FullyQualifiedName~TestesTransporteSqs|FullyQualifiedName~TestesRecuperacaoOutboxE13"
+dotnet test tests/FCG.Users.IntegrationTests -c Release --filter "FullyQualifiedName~TestesConfiguracaoSns|FullyQualifiedName~TestesTransporteSns|FullyQualifiedName~TestesRecuperacaoOutboxE13"
 ```
 
-O Testcontainers inicia LocalStack e PostgreSQL descartáveis. Os casos cobrem publicação do contrato JSON, cadastro HTTP real, filas padrão e FIFO, falha/recriação de fila, recuperação após reinício, concorrência de instâncias e rollback do cadastro. Não usam conta AWS, NotificationsAPI ou Lambda.
+O Testcontainers inicia LocalStack e PostgreSQL descartáveis. Os casos cobrem publicação do contrato JSON em SNS, cadastro HTTP real, entrega por assinatura SQS, falha/recriação de tópico, recuperação após reinício, concorrência de instâncias e rollback do cadastro. Não usam conta AWS, NotificationsAPI ou Lambda.
 
 ## Reproduzir a E14
 
@@ -26,7 +26,7 @@ O Testcontainers inicia LocalStack e PostgreSQL descartáveis. Os casos cobrem p
 .\scripts\Verificar-PassagemE14.ps1
 ```
 
-Exige Git na fonte original, SDK .NET 8, PowerShell 7.4+ e Docker Linux. Usa uma cópia em `TestResults/E14/fonte-<UUID>`, incluindo alterações não commitadas e excluindo `.git`, `bin`, `obj`, `.env`, `.local` e chaves. Não altera banco de desenvolvimento. A prova executa a DLL publicada, PostgreSQL e LocalStack com fila temporária.
+Exige Git na fonte original, SDK .NET 8, PowerShell 7.4+ e Docker Linux. Usa uma cópia em `TestResults/E14/fonte-<UUID>`, incluindo alterações não commitadas e excluindo `.git`, `bin`, `obj`, `.env`, `.local` e chaves. Não altera banco de desenvolvimento. A prova executa a DLL publicada, PostgreSQL e LocalStack com tópico SNS e fila SQS temporários.
 
 Para estudo manual, [seguir o guia do zero](../docs/operacao/EXECUTAR-USERSAPI-DO-ZERO.md). A geração das chaves deve ser explícita; `.local/` é ignorada pelo Git.
 

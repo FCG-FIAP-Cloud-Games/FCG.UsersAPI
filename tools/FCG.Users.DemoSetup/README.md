@@ -11,7 +11,7 @@ Depois de abrir o banco, mantém um lock de sessão PostgreSQL durante toda a pr
 1. Gera o primeiro par RSA de 2048 bits em `/data/jwt`, ou valida e reutiliza o par existente. A chave privada é PKCS#8, a pública é SPKI e o identificador é `users-demo-v1`. O diretório usa permissão 0700; a privada, 0600; a pública, 0644. Par incompleto, inválido ou link simbólico faz a preparação falhar sem substituir arquivos.
 2. Aplica as migrations existentes por meio do `UsersDbContext`.
 3. Reutiliza o `InicializadorAdministradorLocal`, as regras de cadastro e o hash de senha existentes. Cria somente o primeiro administrador, com auditoria e `UserCreatedEvent` pendente na Outbox. Se já existe administrador, preserva usuário, senha e eventos.
-4. Depois da saída 0 da ferramenta, o entrypoint usa `exec` para iniciar a API como PID 1. Só então o host HTTP e o publicador SQS podem iniciar.
+4. Depois da saída 0 da ferramenta, o entrypoint usa `exec` para iniciar a API como PID 1. Só então o host HTTP e o publicador SNS podem iniciar.
 
 O volume `/data/jwt` precisa permitir escrita pelo usuário `app` (UID 1654), pois o mesmo container agora gera/reutiliza as chaves e executa HTTP. Esse modo da demonstração substitui a montagem somente leitura que a API usava com o job externo. O volume persistente conserva o par RSA entre reinícios, sem embutir chaves privadas na imagem. No modo sem preparação automática, chaves fornecidas externamente ainda podem ser montadas somente para leitura.
 

@@ -35,11 +35,11 @@ services:
   localstack:
     image: localstack/localstack:4.0.3
     environment:
-      SERVICES: sqs
+      SERVICES: sns,sqs
       AWS_DEFAULT_REGION: us-east-1
       AWS_ACCESS_KEY_ID: test
       AWS_SECRET_ACCESS_KEY: test
-      SQS_QUEUES: users-created
+      SNS_TOPICS: users-created
     ports:
       - "127.0.0.1:${FCG_SQS_PORT:-4566}:4566"
     healthcheck:
@@ -60,7 +60,7 @@ services:
       ASPNETCORE_HTTP_PORTS: "8080"
       Swagger__Enabled: "true"
       Outbox__Enabled: "true"
-      Messaging__Sqs__QueueUrl: http://localstack:4566/000000000000/users-created
+      AWS__Messaging__UserCreatedTopicArn: arn:aws:sns:us-east-1:000000000000:users-created
       AWS__Region: us-east-1
       AWS__ServiceURL: http://localstack:4566
       AWS__AccessKey: test

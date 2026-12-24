@@ -133,7 +133,7 @@ public sealed class TestesPassagemE14(ITestOutputHelper saida)
             cenario = "passagem-artefato-publicado", http = "Kestrel e DLL publicada com dependências próprias",
             apiSha256 = Convert.ToHexString(SHA256.HashData(await File.ReadAllBytesAsync(Path.Combine(pasta, "FCG.Users.Api.dll"), Cancelamento))),
             migrations = (await contexto.Database.GetAppliedMigrationsAsync(Cancelamento)).ToArray(),
-            usuarios = 3, auditorias = 6, eventos = 3, mensagensNaFila = 3, filaSqs = cenario.QueueName,
+            usuarios = 3, auditorias = 6, eventos = 3, mensagensNaFila = 3, topicoSns = cenario.TopicName,
             jwt = new { algoritmo = "RS256", validadoSomenteComChavePublica = true, perfilAnteriorPreservado = true, perfilNovoNaRenovacao = true },
             sessao = new { reusoRefresh = 401, refreshAposLogout = 401, accessAposLogout = 200, loginInativo = 401 },
             permissoes = new { semBearer = 401, titular = 200, usuarioTrocaPerfil = 403, administradorTrocaPerfil = 200 },
@@ -190,7 +190,7 @@ public sealed class TestesPassagemE14(ITestOutputHelper saida)
             if (resposta.Messages.Count >= 3) return resposta.Messages.ToArray();
             await Task.Delay(50, Cancelamento);
         }
-        Assert.Fail("A fila SQS não recebeu os três eventos esperados.");
+        Assert.Fail("O tópico SNS não entregou os três eventos esperados à fila de teste.");
         return [];
     }
 }

@@ -14,7 +14,7 @@ namespace FCG.Users.IntegrationTests.Recovery;
 [CollectionDefinition(Nome, DisableParallelization = true)]
 public sealed class ColecaoRecuperacaoE13 : ICollectionFixture<SqsFixture>
 {
-    public const string Nome = "Recuperacao Outbox e SQS";
+    public const string Nome = "Recuperacao Outbox e SNS";
 }
 
 [Collection(ColecaoRecuperacaoE13.Nome)]
@@ -24,7 +24,7 @@ public sealed class TestesRecuperacaoOutboxE13(SqsFixture sqs, ITestOutputHelper
     private static CancellationToken Cancelamento => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task FilaIndisponivelAceitaCadastroERetomaSemReiniciarApi()
+    public async Task TopicoIndisponivelAceitaCadastroERetomaSemReiniciarApi()
     {
         await using var banco = new BancoUsersFixture();
         await banco.InitializeAsync();
@@ -50,7 +50,7 @@ public sealed class TestesRecuperacaoOutboxE13(SqsFixture sqs, ITestOutputHelper
         Assert.False(api.Encerrado);
         var mensagens = await LerMensagensAsync(cenario, 1);
         ExigirEnvelope(Assert.Single(mensagens), publicado);
-        Evidencia("fila-recuperada", new
+        Evidencia("topico-recuperado", new
         {
             processoApi = api.Id, mesmoProcessoApi = true, mensagensLidasAposRecriacao = mensagens.Length,
             pendente = Estado(pendente), publicado = Estado(publicado)
@@ -97,7 +97,7 @@ public sealed class TestesRecuperacaoOutboxE13(SqsFixture sqs, ITestOutputHelper
     }
 
     [Fact]
-    public async Task CrashDepoisDoEnvioAntesDaBaixaRepublicaMesmoEventoNoSqs()
+    public async Task CrashDepoisDoEnvioAntesDaBaixaRepublicaMesmoEventoNoSns()
     {
         await using var banco = new BancoUsersFixture();
         await banco.InitializeAsync();
@@ -186,7 +186,7 @@ public sealed class TestesRecuperacaoOutboxE13(SqsFixture sqs, ITestOutputHelper
     }
 
     [Fact]
-    public async Task CadastroRevertidoNaoGeraMensagemMesmoComWorkerESqsAtivos()
+    public async Task CadastroRevertidoNaoGeraMensagemMesmoComWorkerESnsAtivos()
     {
         await using var banco = new BancoUsersFixture();
         await banco.InitializeAsync();
@@ -321,5 +321,5 @@ public sealed class TestesRecuperacaoOutboxE13(SqsFixture sqs, ITestOutputHelper
     };
 
     private void Evidencia(string cenario, object dados) =>
-        saida.WriteLine("E13-EVIDENCIA:" + JsonSerializer.Serialize(new { cenario, transporte = "LocalStack SQS", dados }, JsonOptions));
+        saida.WriteLine("E13-EVIDENCIA:" + JsonSerializer.Serialize(new { cenario, transporte = "LocalStack SNS com entrega SQS", dados }, JsonOptions));
 }

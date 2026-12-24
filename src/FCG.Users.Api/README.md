@@ -20,4 +20,4 @@ Sem migrations automáticas ou geração silenciosa de RSA. Access anterior cons
 [Guia E11](../../docs/aprendizado/E11-CADASTRO-E-OUTBOX-ATOMICA.md) · [Evidências](../../docs/evidencias/E11/README.md) · [Exemplos HTTP](FCG.Users.Api.http).
 
 
-Publicador SQS desabilitado por padrão. Com a Outbox habilitada, uma fila inacessível não bloqueia abertura do host ou cadastro; o worker mantém a mensagem pendente e tenta novamente. `/health` indica vida do processo, não prontidão da fila. O SDK AWS usa a cadeia padrão de credenciais e região/URL configuradas. A inicialização CLI retorna antes de registrar o transporte ou o worker.
+Publicador SNS desabilitado por padrão. Com a Outbox habilitada, um tópico inacessível não bloqueia abertura do host ou cadastro; o worker mantém a mensagem pendente e tenta novamente. `/health` indica vida do processo, não prontidão do tópico. O SDK AWS usa a cadeia padrão de credenciais e a região configurada. A inicialização CLI retorna antes de registrar o transporte ou o worker.

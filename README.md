@@ -1,6 +1,6 @@
 # FCG.UsersAPI
 
-Microsserviço de usuários e autenticação do FIAP Cloud Games, em .NET 8. Possui banco PostgreSQL próprio, JWT RS256, auditoria e publicação de `UserCreatedEvent` com Outbox e AWS SQS.
+Microsserviço de usuários e autenticação do FIAP Cloud Games, em .NET 8. Possui banco PostgreSQL próprio, JWT RS256, auditoria e publicação de `UserCreatedEvent` com Outbox e AWS SNS.
 
 ## Executar junto com as quatro APIs
 
@@ -43,11 +43,11 @@ Configurações principais da composição:
 | `Jwt__Validation__Keys__0__PublicKeyPath=/data/jwt/public.pem` | Pública usada pelo Users para verificar tokens. |
 | `Jwt__PublicKeyExport__Path=/data/jwt-publica/public.pem` | Exportação opcional para o Catalog. |
 | `Outbox__Enabled=true` | Ativa o publicador das intenções persistidas. |
-| `Messaging__Sqs__QueueUrl` | URL da fila de eventos de cadastro. |
+| `AWS__Messaging__UserCreatedTopicArn` | ARN do tópico SNS de eventos de cadastro. |
 | `AWS__Region` | Região AWS usada pelo SDK .NET. |
 | `AWS__ServiceURL` | Opcional; endpoint local (por exemplo, LocalStack), não configurar na AWS. |
 
-O SDK usa a cadeia padrão de credenciais da AWS (perfil local, variáveis de ambiente ou IAM Role). Não grave chaves AWS na configuração da aplicação. Para publicação SQS, configure `Messaging__Provider=Sqs`, `Messaging__Sqs__QueueUrl` e `AWS__Region`; em ambiente de teste local, `AWS__ServiceURL` direciona para o emulador.
+O SDK usa a cadeia padrão de credenciais da AWS (perfil local, variáveis de ambiente ou IAM Role). Não grave chaves AWS na configuração da aplicação. Configure `AWS__Messaging__UserCreatedTopicArn` e `AWS__Region`; em ambiente local, `AWS__ServiceURL` direciona para o LocalStack. A identidade IAM do Users precisa de `sns:Publish` nesse tópico. O ARN e a região são lidos da configuração do processo em tempo de execução; nenhum endereço do laboratório é incorporado ao código ou à imagem. Users publica somente via SNS; RabbitMQ não faz parte deste projeto.
 
 Admin local de um banco novo: `admin@fcg.local` / `Admin_Demo_2026!`. Credenciais exclusivamente de demonstração.
 
@@ -60,17 +60,17 @@ docker compose up --build -d
 docker compose ps -a
 ```
 
-Swagger padrão: http://localhost:5088/swagger. Esse ambiente isolado tem seu próprio nome de projeto e volumes; inclui PostgreSQL e LocalStack com uma fila SQS local.
+Swagger padrão: http://localhost:5088/swagger. Esse ambiente isolado tem seu próprio nome de projeto e volumes; inclui PostgreSQL e LocalStack com um tópico SNS local.
 
 ## Arquitetura e comunicação
 
 - `Api`: HTTP, autenticação, autorização e contratos de entrada/saída.
 - `Application`: casos de uso, interfaces e contrato de integração.
 - `Domain`: regras de usuário, perfil, sessão e auditoria.
-- `Infrastructure`: PostgreSQL, migrations, RSA, transações, Outbox e AWS SQS.
+- `Infrastructure`: PostgreSQL, migrations, RSA, transações, Outbox e AWS SNS.
 - `tools/FCG.Users.DemoSetup`: preparação interna explícita de demonstração.
 
-Cadastro público, administrativo e primeiro administrador persistem usuário, auditoria e evento na mesma transação. O worker publica o JSON do contrato `UserCreatedEvent` na fila SQS configurada. A comunicação não utiliza chamada HTTP direta nem dependência da DLL Notifications. A confirmação de envio não comprova processamento ou envio de e-mail; o consumidor deve tratar possíveis repetições por `EventId`.
+Cadastro público, administrativo e primeiro administrador persistem usuário, auditoria e evento na mesma transação. O worker publica o JSON do contrato `UserCreatedEvent` no tópico SNS configurado, que pode distribuir a mensagem às filas SQS inscritas. A comunicação não utiliza chamada HTTP direta nem dependência da DLL Notifications. A confirmação de envio ao SNS não comprova processamento ou envio de e-mail; o consumidor deve tratar possíveis repetições por `EventId`.
 
 Access tokens duram 15 minutos; refresh tokens são persistidos como hash e duram sete dias. A renovação gira o refresh, e o logout revoga os refreshs ativos. Um access token já emitido pode continuar válido até expirar. Alterações de dados, perfil e inativação são auditadas.
 
@@ -82,7 +82,7 @@ Rotas principais: cadastro em `POST /api/v1/usuarios`, login/refresh/logout em `
 dotnet test FCG.Users.sln -c Release --filter "FullyQualifiedName!~SwaggerDocumentaRotasPublicasELogoutProtegidoEmDesenvolvimento"
 ```
 
-O filtro exclui um teste Swagger preexistente cuja contagem esperada de rotas (8) está desatualizada; o endpoint JWKS faz o resultado atual ser 9. Os testes de integração usam Docker para PostgreSQL ou LocalStack. A prova SQS cria uma fila temporária, exercita um cadastro HTTP real no host de teste e valida o evento recebido sem NotificationsAPI ou Lambda. Os testes de exportação cobrem PEM público, rejeição de privada/configurações indevidas, gravação atômica, preservação, permissões e links simbólicos.
+O filtro exclui um teste Swagger preexistente cuja contagem esperada de rotas (8) está desatualizada; o endpoint JWKS faz o resultado atual ser 9. Os testes de integração usam Docker para PostgreSQL ou LocalStack. A prova SNS cria um tópico temporário inscrito em uma fila SQS de teste, exercita um cadastro HTTP real no host de teste e valida a entrega sem NotificationsAPI ou Lambda. Os testes de exportação cobrem PEM público, rejeição de privada/configurações indevidas, gravação atômica, preservação, permissões e links simbólicos.
 
 As evidências temporárias ficam em `TestResults`, ignorado pelo Git.
 

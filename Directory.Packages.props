@@ -5,6 +5,7 @@
 
   <ItemGroup>
     <PackageVersion Include="AWSSDK.Extensions.NETCore.Setup" Version="4.1.100.1" />
+    <PackageVersion Include="AWSSDK.SimpleNotificationService" Version="4.1.100.1" />
     <PackageVersion Include="AWSSDK.SQS" Version="4.1.100.1" />
     <PackageVersion Include="coverlet.collector" Version="6.0.4" />
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.29" />

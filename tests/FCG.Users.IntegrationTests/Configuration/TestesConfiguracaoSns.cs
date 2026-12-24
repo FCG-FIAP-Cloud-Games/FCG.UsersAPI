@@ -1,33 +1,34 @@
-using Amazon.SQS;
+using Amazon.SimpleNotificationService;
 using FCG.Users.Infrastructure.Messaging;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace FCG.Users.IntegrationTests.Configuration;
 
-public sealed class TestesConfiguracaoSqs
+public sealed class TestesConfiguracaoSns
 {
     [Fact]
-    public void SqsRegistraClienteAwsSemFazerConexaoDuranteRegistro()
+    public void SnsRegistraClienteAwsSemFazerConexaoDuranteRegistro()
     {
         var servicos = new ServiceCollection();
 
         servicos.AdicionarTransporteOutbox(Configurar());
 
-        Assert.Contains(servicos, item => item.ServiceType == typeof(IAmazonSQS));
+        Assert.Contains(servicos, item => item.ServiceType == typeof(IAmazonSimpleNotificationService));
         Assert.Contains(servicos, item => item.ServiceType == typeof(IPublicadorEventos));
-        Assert.DoesNotContain(servicos, item => item.ServiceType.Name.Contains("Bus", StringComparison.Ordinal));
     }
 
     [Theory]
-    [InlineData("Messaging:Sqs:QueueUrl", "")]
-    [InlineData("Messaging:Sqs:QueueUrl", "ftp://sqs.example.test/queue")]
-    [InlineData("Messaging:Sqs:QueueUrl", "http://localhost:4566/queue")]
+    [InlineData("AWS:Messaging:UserCreatedTopicArn", "")]
+    [InlineData("AWS:Messaging:UserCreatedTopicArn", "https://sns.us-east-1.amazonaws.com/topic")]
+    [InlineData("AWS:Messaging:UserCreatedTopicArn", "arn:aws:sqs:us-east-1:123456789012:queue")]
+    [InlineData("AWS:Messaging:UserCreatedTopicArn", "arn:aws:sns:us-west-2:123456789012:topic")]
+    [InlineData("AWS:Messaging:UserCreatedTopicArn", "arn:aws:sns:us-east-1:account:topic")]
     [InlineData("AWS:Region", "")]
     [InlineData("AWS:Region", " us-east-1")]
     [InlineData("AWS:ServiceURL", "ftp://localhost:4566")]
     [InlineData("AWS:AccessKey", "")]
-    public void SqsRecusaConfiguracaoInvalida(string chave, string valor)
+    public void SnsRecusaConfiguracaoInvalida(string chave, string valor)
     {
         var dados = ConfiguracaoPadrao();
         dados[chave] = valor;
@@ -48,7 +49,7 @@ public sealed class TestesConfiguracaoSqs
             ["Outbox:Enabled"] = "false"
         }));
 
-        Assert.DoesNotContain(servicos, item => item.ServiceType == typeof(IAmazonSQS));
+        Assert.DoesNotContain(servicos, item => item.ServiceType == typeof(IAmazonSimpleNotificationService));
     }
 
     private static IConfiguration Configurar(Dictionary<string, string?>? dados = null) =>
@@ -57,7 +58,7 @@ public sealed class TestesConfiguracaoSqs
     private static Dictionary<string, string?> ConfiguracaoPadrao() => new(StringComparer.Ordinal)
     {
         ["Outbox:Enabled"] = "true",
-        ["Messaging:Sqs:QueueUrl"] = "https://sqs.us-east-1.amazonaws.com/123456789012/users-created",
+        ["AWS:Messaging:UserCreatedTopicArn"] = "arn:aws:sns:us-east-1:123456789012:users-created",
         ["AWS:Region"] = "us-east-1",
         ["AWS:AccessKey"] = "access-test",
         ["AWS:SecretKey"] = "secret-test"
