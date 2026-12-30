@@ -23,8 +23,7 @@ public sealed class TestesOutboxCadastroHttp(BancoUsersFixture banco)
     [InlineData(true, true)]
     public async Task CadastroPublicoEAdministrativoGravamEventoComCorrelacaoSemDependerDoBroker(bool administrativo, bool informarCorrelacao)
     {
-        await using var fabrica = new FabricaUsersApi(conexao: banco.Conexao, sobrescreverConfiguracao:
-            new Dictionary<string, string?> { ["RabbitMq:Host"] = "127.0.0.1", ["RabbitMq:Port"] = "1" });
+        await using var fabrica = new FabricaUsersApi(conexao: banco.Conexao);
         using var cliente = fabrica.CreateClient();
         var dados = Cadastro();
         var correlacao = Guid.NewGuid();

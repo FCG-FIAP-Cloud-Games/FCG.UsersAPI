@@ -8,7 +8,7 @@ namespace FCG.Users.IntegrationTests.Support;
 // Executa a API real em Kestrel, sem portas fixas, chaves pessoais ou ganchos no código de produção.
 internal sealed class ProcessoUsersApiE13 : IAsyncDisposable
 {
-    private static readonly string[] PrefixosConfiguracao = ["Jwt__", "Outbox__", "RabbitMq__", "ConnectionStrings__", "Kestrel__", "Logging__", "AdministradorLocal__"];
+    private static readonly string[] PrefixosConfiguracao = ["Jwt__", "Outbox__", "Messaging__", "AWS__", "ConnectionStrings__", "Kestrel__", "Logging__", "AdministradorLocal__"];
     private readonly Process _processo;
     private readonly TaskCompletionSource<Uri> _endereco = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly ConcurrentQueue<string> _logs = new();

@@ -4,7 +4,7 @@ namespace FCG.Users.IntegrationTests.Support;
 
 internal static class ArtefatoUsersApiE14
 {
-    private static readonly string[] Prefixos = ["Jwt__", "Outbox__", "RabbitMq__", "ConnectionStrings__", "AdministradorLocal__"];
+    private static readonly string[] Prefixos = ["Jwt__", "Outbox__", "Messaging__", "AWS__", "ConnectionStrings__", "AdministradorLocal__"];
     internal static async Task<string> PrepararAsync(CancellationToken cancelamento)
     {
         var fornecido = Environment.GetEnvironmentVariable("FCG_E14_PUBLISHED_API");
