@@ -70,7 +70,9 @@ public sealed class TestesHostHttp
         Assert.Equal("bearer", bearer.GetProperty("scheme").GetString());
         Assert.Equal("JWT", bearer.GetProperty("bearerFormat").GetString());
         var caminhos = json.RootElement.GetProperty("paths");
-        Assert.Equal(8, caminhos.EnumerateObject().Count());
+        Assert.Equal(9, caminhos.EnumerateObject().Count());
+        var jwks = caminhos.GetProperty("/.well-known/jwks.json").GetProperty("get");
+        Assert.True(!jwks.TryGetProperty("security", out var segurancaJwks) || segurancaJwks.GetArrayLength() == 0);
         var recurso = caminhos.GetProperty("/api/v1/usuarios/{id}");
         foreach (var metodo in new[] { "get", "put", "delete" })
             Assert.Single(recurso.GetProperty(metodo).GetProperty("security").EnumerateArray());

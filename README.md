@@ -14,6 +14,50 @@ docker build -t fcg/users-api:simplificado-local .
 
 Não há uma segunda imagem nem um container preparador. O entrypoint da imagem executa a preparação interna apenas quando `DemonstracaoLocal__Habilitada=true`; depois, a API assume o processo principal.
 
+## UsersAPI pelo API Gateway
+
+O contrato de integração usa o mesmo caminho da API após a URL base do Gateway. A configuração fica em `FCG-FIAP-Repo-Infra/terraform/modules/gateway-users`. A integração precisa de um listener privado que alcance `usersapi:8080`. O listener de prova do EP03-01 atende apenas ao serviço de teste. O estágio `$default` dispensa o prefixo `/dev`.
+
+| Método | Caminho | Acesso |
+|---|---|---|
+| POST | `/api/v1/usuarios` | Público, sempre cria usuário comum |
+| POST | `/api/v1/auth/login` | Público, com e-mail e senha |
+| POST | `/api/v1/auth/refresh` | Refresh token no JSON, sem exigir access token |
+| POST | `/api/v1/auth/logout` | Autenticado |
+| GET e PUT | `/api/v1/usuarios/{id}` | Titular ou administrador |
+| POST | `/api/v1/usuarios/administradores` | Administrador |
+| PUT | `/api/v1/usuarios/{id}/perfil` | Administrador |
+| DELETE | `/api/v1/usuarios/{id}` | Administrador |
+
+Nas rotas protegidas, encaminhe `Authorization: Bearer <accessToken>`. A API valida o JWT RS256 novamente e usa `sub` e `role` para autorizar. No Kubernetes, mantenha `Jwt__Issuer=FIAP.CloudGames` e `Jwt__Audience=FIAP.CloudGames.Api` em acordo com Catalog e o autorizador. As chaves públicas ficam em `http://usersapi:8080/.well-known/jwks.json` na rede interna. Health, Swagger e JWKS ficam fora das rotas deste módulo.
+
+### Exemplo de conferência no ambiente integrado
+
+Use PowerShell 7 e uma conta fictícia de teste. Defina `FCG_GATEWAY_URL` com a URL HTTPS, incluindo o stage quando houver e sem `/api/v1`. Para criar a conta, use o cadastro do [arquivo HTTP](src/FCG.Users.Api/FCG.Users.Api.http) com essa mesma base. Envie um UUID em `X-Correlation-ID` e confira na resposta 201 o mesmo valor e o `Location` com caminho `/api/v1/usuarios/{id}`. Preserve o stage ao concatenar esse caminho à base.
+
+```powershell
+$base = $env:FCG_GATEWAY_URL.TrimEnd('/')
+$dados = @{ email = 'pessoa.e06@example.test'; senha = 'ExemploDidatico#2026' }
+$sessao = Invoke-RestMethod -Method Post -Uri "$base/api/v1/auth/login" -ContentType 'application/json' -Body ($dados | ConvertTo-Json)
+$headers = @{ Authorization = "Bearer $($sessao.accessToken)" }
+$usuario = "$base/api/v1/usuarios/$($sessao.usuario.id)"
+(Invoke-WebRequest -Uri $usuario -Headers $headers -SkipHttpErrorCheck).StatusCode
+(Invoke-WebRequest -Uri $usuario -SkipHttpErrorCheck).StatusCode
+(Invoke-WebRequest -Uri "$base/api/v1/usuarios/$([guid]::NewGuid())" -Headers $headers -SkipHttpErrorCheck).StatusCode
+```
+
+Para o perfil comum, espere **200, 401 e 403**, nessa ordem. A API verifica a titularidade antes de consultar o ID solicitado. Erros gerados no Gateway podem ter corpo diferente do `application/problem+json` devolvido pela API. Não registre os tokens.
+
+### Testar localmente sem Gateway implantado
+
+Com Docker em execução e o SDK do `global.json`, rode na raiz deste repositório.
+
+```powershell
+dotnet test tests/FCG.Users.IntegrationTests --filter FullyQualifiedName~TestesContratoGatewayHttp
+```
+
+O TestServer exercita o host real com as requisições que o listener deve entregar, PostgreSQL descartável e chaves de teste. Cobre cadastro e Outbox, sessão, permissões e erros. O encaminhamento pela rede e o autorizador compartilhado precisam de validação no ambiente integrado.
+
 ## Como a chave chega ao Catalog
 
 1. Users gera ou valida seu par RSA persistente em `/data/jwt`.
